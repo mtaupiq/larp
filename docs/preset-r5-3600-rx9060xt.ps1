@@ -30,8 +30,7 @@ $env:LARP_MEMORY_ORPHANS = "1"
 # AMD register-pressure shader optimizations (already default ON on Windows, explicit here).
 $env:LARP_LOOP_EXIT = "1"
 $env:LARP_JOIN_EDGES = "1"
-# Keep existing graphics shader cache on RX 9060 XT (set to "1" only if hitting 0x887A0006).
-$env:LARP_NO_LIVE_QUADS = "0"
+# v1.1.11-amd defaults: LARP_HEAP_FIRST_LANE=1 (#906) and LARP_NO_LIVE_QUADS=all (#1039) stay active on Windows AMD.
 # Even frame pacing disabled: A/B benchmark on R5 3600 + RX 9060 XT showed +0.6 to +1.4 fps and fewer spikes with 0.
 $env:LARP_EVEN_PACING = "0"
 
