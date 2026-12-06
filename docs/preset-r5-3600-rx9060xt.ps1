@@ -32,8 +32,8 @@ $env:LARP_LOOP_EXIT = "1"
 $env:LARP_JOIN_EDGES = "1"
 # Keep existing graphics shader cache on RX 9060 XT (set to "1" only if hitting 0x887A0006).
 $env:LARP_NO_LIVE_QUADS = "0"
-# Even frame pacing to reduce Frame Generation judder after late frames.
-$env:LARP_EVEN_PACING = "1"
+# Even frame pacing disabled: A/B benchmark on R5 3600 + RX 9060 XT showed +0.6 to +1.4 fps and fewer spikes with 0.
+$env:LARP_EVEN_PACING = "0"
 
 # Display & UX
 $env:LARP_DISPLAY_MODE = "borderless"
