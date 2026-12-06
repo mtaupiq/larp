@@ -30,6 +30,10 @@ $env:LARP_MEMORY_ORPHANS = "1"
 # AMD register-pressure shader optimizations (already default ON on Windows, explicit here).
 $env:LARP_LOOP_EXIT = "1"
 $env:LARP_JOIN_EDGES = "1"
+# Keep existing graphics shader cache on RX 9060 XT (set to "1" only if hitting 0x887A0006).
+$env:LARP_NO_LIVE_QUADS = "0"
+# Even frame pacing to reduce Frame Generation judder after late frames.
+$env:LARP_EVEN_PACING = "1"
 
 # Display & UX
 $env:LARP_DISPLAY_MODE = "borderless"
