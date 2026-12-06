@@ -23,6 +23,9 @@ $env:LARP_PRELOAD_THREADS = "medium"
 # Cap per-frame non-lasting graphics pipeline wait to 8 ms to eliminate driving hitches.
 $env:LARP_PIPELINE_WAIT_MS = "8"
 
+# Free orphaned numbered GPU memory copies (PR #468) to preserve 16 GB RAM headroom.
+$env:LARP_MEMORY_ORPHANS = "1"
+
 # --- AMD RDNA 4 (RX 9060 XT 16 GB) ---
 # AMD register-pressure shader optimizations (already default ON on Windows, explicit here).
 $env:LARP_LOOP_EXIT = "1"
