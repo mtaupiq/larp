@@ -3,3 +3,7 @@
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.
 TRACY_CLIENT_SYS_CXXFLAGS = "-DTRACY_NO_CALLSTACK"
+
+[target.x86_64-pc-windows-msvc]
+# Native Zen 2 tuning (AMD Ryzen 5 3600: AVX2, FMA, BMI2, LZCNT, POPCNT).
+rustflags = ["-C", "target-cpu=znver2"]
