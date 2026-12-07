@@ -288,6 +288,7 @@ dependencies = [
  "larp-pe",
  "larp-tracy",
  "opus-pure",
+ "rustc-hash",
  "tracing",
  "windows",
  "windows-sys",

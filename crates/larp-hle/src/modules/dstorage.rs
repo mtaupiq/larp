@@ -24,7 +24,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use rustc_hash::FxHashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
 use std::os::windows::io::FromRawHandle;
@@ -373,7 +374,7 @@ struct BlockedWinner {
 }
 
 struct Lanes {
-    lanes: HashMap<u64, Lane>,
+    lanes: FxHashMap<u64, Lane>,
     destinations: destinations::Destinations,
     next_id: u64,
     /// Submission order over all queues.
@@ -485,7 +486,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         .get_or_init(|| {
             Some(Scheduler {
                 lanes: Mutex::new(Lanes {
-                    lanes: HashMap::new(),
+                    lanes: FxHashMap::default(),
                     destinations: Default::default(),
                     next_id: 0,
                     next_seq: 0,
@@ -1505,7 +1506,7 @@ mod queue_tests {
 
     fn test_lanes(staging: u64) -> Lanes {
         Lanes {
-            lanes: HashMap::new(),
+            lanes: FxHashMap::default(),
             destinations: Default::default(),
             next_id: 0,
             next_seq: 0,
