@@ -275,10 +275,104 @@ fn parse_mode(value: Option<&std::ffi::OsStr>) -> Mode {
 /// once, before any title code runs.
 pub fn start() {
     if bound_to().is_some() {
-        larp_gpu::on_frame_thread(frame_thread);
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(report);
     }
+    if bound_to().is_some() || record_priority().level().is_some() {
+        larp_gpu::on_frame_thread(frame_thread);
+    }
+    if let Some(level) = record_priority().level() {
+        tracing::info!(
+            priority = record_priority().name(),
+            level,
+            "thread placement: recording and frame threads raised (LARP_RECORD_PRIORITY=0 disables)"
+        );
+    }
+}
+
+/// `LARP_RECORD_PRIORITY`: priority of the title's recording threads (console
+/// processors 8..=12) and the layer's frame threads. Above normal by default
+/// (`0` or `off` disables; `highest` sets THREAD_PRIORITY_HIGHEST). A thread is
+/// only raised, never lowered, and the title's later `SetThreadPriority` cannot
+/// lower a raised recording thread below this level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordPriority {
+    Off,
+    Above,
+    Highest,
+}
+
+impl RecordPriority {
+    fn from_switch(asked: Option<&str>) -> Self {
+        match asked.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("0" | "off") => Self::Off,
+            Some("highest") => Self::Highest,
+            _ => Self::Above,
+        }
+    }
+
+    fn level(self) -> Option<i32> {
+        match self {
+            Self::Off => None,
+            Self::Above => Some(1),
+            Self::Highest => Some(2),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Above => "above normal",
+            Self::Highest => "highest",
+        }
+    }
+}
+
+fn record_priority() -> RecordPriority {
+    static MODE: OnceLock<RecordPriority> = OnceLock::new();
+    *MODE.get_or_init(|| RecordPriority::from_switch(std::env::var("LARP_RECORD_PRIORITY").ok().as_deref()))
+}
+
+/// Console processors 8 to 12: the title's recording threads share this mask.
+const RECORDING_MASK: u64 = 0b1_1111 << 8;
+
+fn is_recording_mask(mask: u64) -> bool {
+    mask == RECORDING_MASK
+}
+
+fn at_least(asked: i32, level: i32) -> i32 {
+    asked.max(level)
+}
+
+static RECORDING_THREADS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn raise(thread: *mut c_void, level: i32) -> bool {
+    let get = host!("kernel32.dll", "GetThreadPriority": extern "system" fn(*mut c_void) -> i32);
+    let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    let now = get(thread);
+    let wanted = if now == i32::MAX { level } else { at_least(now, level) };
+    wanted == now || set(thread, wanted) != 0
+}
+
+fn recording_thread(thread: *mut c_void, level: i32) {
+    let id = host!("kernel32.dll", "GetThreadId": extern "system" fn(*mut c_void) -> u32)(thread);
+    let mut known = RECORDING_THREADS.lock().unwrap_or_else(|e| e.into_inner());
+    if id == 0 || known.contains(&id) {
+        return;
+    }
+    known.push(id);
+    drop(known);
+    let _ = raise(thread, level);
+}
+
+fn held_level(thread: *mut c_void) -> Option<i32> {
+    let level = record_priority().level()?;
+    let id = host!("kernel32.dll", "GetThreadId": extern "system" fn(*mut c_void) -> u32)(thread);
+    RECORDING_THREADS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&id)
+        .then_some(level)
 }
 
 /// The processors the title's threads and the layer's frame threads are
@@ -362,6 +456,9 @@ pub fn title_thread() {
 /// (`larp_gpu::on_frame_thread`).
 fn frame_thread() {
     bind(current_thread(), Side::Layer);
+    if let Some(level) = record_priority().level() {
+        let _ = raise(current_thread(), level);
+    }
 }
 
 /// The report's line, when threads were bound since the last one.
@@ -521,6 +618,11 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
     // SAFETY: the title passes a `GROUP_AFFINITY`.
     let asked = unsafe { affinity.read_unaligned() };
+    if is_recording_mask(asked.mask as u64)
+        && let Some(level) = record_priority().level()
+    {
+        recording_thread(thread, level);
+    }
     let placed = if mode() == Mode::Title { placed(asked.mask as u64) } else { Placed::Dropped };
     match placed {
         Placed::AsItIs => set(thread, affinity, previous),
@@ -544,6 +646,16 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// Keeps raised recording threads at or above their boosted priority level.
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    let wanted = match held_level(thread) {
+        Some(level) => at_least(priority, level),
+        None => priority,
+    };
+    set(thread, wanted)
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -553,7 +665,12 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+        exports: vec![
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(SetThreadPriority),
+            hle_export!(CreateThread),
+        ],
     }
 }
 
@@ -665,5 +782,18 @@ mod tests {
     #[test]
     fn no_l3_cache_data_returns_an_empty_mask() {
         assert_eq!(largest_cache_mask(&[], u64::MAX, false), 0);
+    }
+
+    #[test]
+    fn record_priority_switch_and_floor_work() {
+        use super::{RecordPriority, at_least, is_recording_mask};
+        assert_eq!(RecordPriority::from_switch(None), RecordPriority::Above);
+        assert_eq!(RecordPriority::from_switch(Some("0")), RecordPriority::Off);
+        assert_eq!(RecordPriority::from_switch(Some("off")), RecordPriority::Off);
+        assert_eq!(RecordPriority::from_switch(Some("highest")), RecordPriority::Highest);
+        assert!(is_recording_mask(0b1_1111 << 8));
+        assert!(!is_recording_mask(0b1111 << 8));
+        assert_eq!(at_least(0, 1), 1);
+        assert_eq!(at_least(2, 1), 2);
     }
 }
