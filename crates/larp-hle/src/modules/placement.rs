@@ -288,6 +288,31 @@ pub fn start() {
             "thread placement: recording and frame threads raised (LARP_RECORD_PRIORITY=0 disables)"
         );
     }
+    if title_prio_clamp() {
+        tracing::info!(
+            "thread placement: title thread priorities clamped to above normal at most (LARP_TITLE_PRIO_CLAMP=0 disables)"
+        );
+    }
+}
+
+/// `LARP_TITLE_PRIO_CLAMP` (default on; `0`/`off`/`false` disables): clamps
+/// non-TIME_CRITICAL title thread priorities to `THREAD_PRIORITY_ABOVE_NORMAL`
+/// (1) at most so `HIGHEST` (2) polling/job threads do not starve recording
+/// threads on 6-core/12-thread CPUs (GPL-3.0, adapted from MiniXS #501 /
+/// ByBogdy/victory-bogdy V1.6).
+fn title_prio_clamp() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| title_prio_clamp_from(std::env::var("LARP_TITLE_PRIO_CLAMP").ok().as_deref()))
+}
+
+fn title_prio_clamp_from(asked: Option<&str>) -> bool {
+    !matches!(asked.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false"))
+}
+
+fn clamped_title_priority(priority: i32) -> i32 {
+    const ABOVE_NORMAL: i32 = 1;
+    const TIME_CRITICAL: i32 = 15;
+    if priority == TIME_CRITICAL { priority } else { priority.min(ABOVE_NORMAL) }
 }
 
 /// `LARP_RECORD_PRIORITY`: priority of the title's recording threads (console
@@ -646,9 +671,14 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
-/// Keeps raised recording threads at or above their boosted priority level.
-pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+/// Clamps non-TIME_CRITICAL title thread priorities to ABOVE_NORMAL at most
+/// (`LARP_TITLE_PRIO_CLAMP`) and keeps raised recording threads at or above
+/// their boosted priority level (`LARP_RECORD_PRIORITY`).
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, mut priority: i32) -> i32 {
     let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    if title_prio_clamp() {
+        priority = clamped_title_priority(priority);
+    }
     let wanted = match held_level(thread) {
         Some(level) => at_least(priority, level),
         None => priority,
@@ -795,5 +825,19 @@ mod tests {
         assert!(!is_recording_mask(0b1111 << 8));
         assert_eq!(at_least(0, 1), 1);
         assert_eq!(at_least(2, 1), 2);
+    }
+
+    #[test]
+    fn title_priority_clamp_caps_highest_and_keeps_time_critical() {
+        use super::{clamped_title_priority, title_prio_clamp_from};
+        assert!(title_prio_clamp_from(None));
+        assert!(title_prio_clamp_from(Some("1")));
+        assert!(!title_prio_clamp_from(Some("0")));
+        assert!(!title_prio_clamp_from(Some("off")));
+        assert!(!title_prio_clamp_from(Some("FALSE")));
+        assert_eq!(
+            [-15, -2, -1, 0, 1, 2, 15].map(clamped_title_priority),
+            [-15, -2, -1, 0, 1, 1, 15]
+        );
     }
 }
